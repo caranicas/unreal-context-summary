@@ -1,8 +1,23 @@
+import contextlib
+from datetime import date, datetime, timezone
+import io
+import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from unreal_context_summary import summarize
+from unreal_context_summary import (
+    NO_STATS_ENV,
+    STATS_PATH_ENV,
+    build_usage_record,
+    estimate_tokens,
+    load_stats,
+    main,
+    record_usage,
+    summarize,
+)
 
 
 class SummaryTests(unittest.TestCase):
@@ -30,15 +45,16 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(result["omitted_diagnostics"], 1)
 
     def test_crash_in_utf16_preserves_stack_and_cannot_report_success(self):
-        result = self.summarize_log(
+        contents = (
             "[2026.12.20-01.02.03:100][  0]LogWindows: Error: Assertion failed: State\n"
             "LogWindows: Error: [Callstack] UnrealEditor-Game.dll!StartGame()\n"
-            "AutomationTool exiting with ExitCode=0 (Success)\n",
-            encoding="utf-16",
+            "AutomationTool exiting with ExitCode=0 (Success)\n"
         )
+        result = self.summarize_log(contents, encoding="utf-16")
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["counts"], {"fatal": 1, "error": 0, "warning": 0})
         self.assertIn("StartGame()", result["callstack_excerpt"][0])
+        self.assertEqual(result["input_bytes"], len(contents.encode("utf-8")))
 
     def test_editor_activity_without_completion_is_unknown(self):
         self.assertEqual(self.summarize_log("LogWorld: Display: Loaded Map\n")["status"], "unknown")
@@ -48,3 +64,99 @@ class SummaryTests(unittest.TestCase):
         result = self.summarize_log("Game.cpp(52): error C2065: 'State': undeclared identifier\n")
         self.assertEqual(result["status"], "failed")
         self.assertIn("Game.cpp(52)", result["diagnostics"][0]["message"])
+
+
+class StatsTests(unittest.TestCase):
+    def test_cli_records_usage_and_reports_json_and_daily_stats(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log = root / "Cook.log"
+            stats_file = root / "usage.jsonl"
+            filler = "LogWorld: Display: Streaming sublevel chunk\n" * 200
+            log.write_text(
+                filler + "LogCook: Error: Missing /Game/Maps/TestMap\nAutomationTool exiting with ExitCode=25\n",
+                encoding="utf-8",
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = main([str(log), "--stats-file", str(stats_file)])
+            self.assertEqual(code, 0)
+            self.assertIn("FAILED | AutomationTool exit: 25", out.getvalue())
+            self.assertTrue(stats_file.is_file())
+
+            # Privacy: do not store the log path or message content in the ledger.
+            raw_ledger = stats_file.read_text(encoding="utf-8")
+            self.assertNotIn("Cook.log", raw_ledger)
+            self.assertNotIn("TestMap", raw_ledger)
+
+            stats_out = io.StringIO()
+            with contextlib.redirect_stdout(stats_out):
+                code = main(["--stats", "--format", "json", "--stats-file", str(stats_file)])
+            self.assertEqual(code, 0)
+            payload = json.loads(stats_out.getvalue())
+            self.assertEqual(payload["summary"]["runs"], 1)
+            self.assertGreater(payload["summary"]["saved_bytes"], 5000)
+            self.assertGreater(payload["summary"]["saved_tokens_est"], 1000)
+            self.assertGreater(payload["summary"]["savings_pct"], 90.0)
+            self.assertEqual(len(payload["daily"]), 1)
+
+            text_out = io.StringIO()
+            with contextlib.redirect_stdout(text_out):
+                code = main(["--stats", "--daily", "--stats-file", str(stats_file)])
+            self.assertEqual(code, 0)
+            self.assertIn("estimated tokens saved", text_out.getvalue())
+            self.assertIn(payload["daily"][0]["date"], text_out.getvalue())
+
+    def test_no_stats_flag_and_env_skip_recording(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log = root / "Build.log"
+            stats_file = root / "usage.jsonl"
+            log.write_text("Result: Succeeded\n", encoding="utf-8")
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main([str(log), "--no-stats", "--stats-file", str(stats_file)]), 0)
+            self.assertFalse(stats_file.exists())
+
+            with patch.dict(os.environ, {NO_STATS_ENV: "1", STATS_PATH_ENV: str(stats_file)}):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(main([str(log)]), 0)
+            self.assertFalse(stats_file.exists())
+
+    def test_load_stats_filters_days_and_skips_corrupt_lines(self):
+        with tempfile.TemporaryDirectory() as folder:
+            stats_file = Path(folder) / "usage.jsonl"
+            sample = {"status": "succeeded", "lines_read": 100, "input_bytes": 4000}
+            old = build_usage_record(sample, "short", "text", now=datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc))
+            recent = build_usage_record(sample, "short", "text", now=datetime(2026, 12, 21, 9, 0, tzinfo=timezone.utc))
+            record_usage(old, stats_file)
+            with stats_file.open("a", encoding="utf-8") as handle:
+                handle.write("not valid json\n")
+            record_usage(recent, stats_file)
+
+            stats = load_stats(stats_file, days=7, today=date(2026, 12, 22))
+            self.assertEqual(stats["summary"]["runs"], 1)
+            self.assertEqual([row["date"] for row in stats["daily"]], ["2026-12-21"])
+            self.assertEqual(stats["skipped_records"], 1)
+
+    def test_empty_stats_and_tiny_log_clamp_savings_at_zero(self):
+        with tempfile.TemporaryDirectory() as folder:
+            missing = Path(folder) / "missing.jsonl"
+            empty = load_stats(missing)
+            self.assertEqual(empty["summary"]["runs"], 0)
+            self.assertEqual(empty["daily"], [])
+            record = build_usage_record(
+                {"status": "unknown", "lines_read": 1, "input_bytes": 10},
+                "a much longer output string than the tiny input",
+                "json",
+            )
+            self.assertEqual(record["saved_bytes"], 0)
+            self.assertEqual(record["saved_tokens_est"], 0)
+            self.assertEqual(estimate_tokens(400), 100)
+
+    def test_invalid_cli_flag_combinations_exit_nonzero(self):
+        for argv in ([], ["--daily"], ["--days", "7"], ["--stats", "Log.txt"], ["--stats", "--days", "0"]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as ctx:
+                    main(argv)
+                self.assertEqual(ctx.exception.code, 2)

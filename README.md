@@ -32,7 +32,21 @@ Full log (1,240 lines): C:\logs\Log.txt
 
 `UNKNOWN` means the log has neither a recognized failure nor a UBT or AutomationTool success marker. Editor logs often look like this. The CLI exits with `0` when it can summarize the log, even if the Unreal run failed. In CI, keep the original build process exit code and use the summary for diagnostics.
 
-This first version recognizes common Unreal log categories, AutomationTool stage markers, and MSVC and Clang-style diagnostics. It processes one local text file at a time. A clean summary cannot certify that a build, test suite, or validation run completed beyond the evidence in that file.
+## Track estimated token savings
+
+Each summarization appends a small local aggregate record (timestamp, local date, run status, line count, decoded UTF-8 input bytes, output bytes, and estimated tokens saved at ~4 bytes per token) without storing log paths or message text.
+
+```sh
+unreal-context-summary --stats
+unreal-context-summary --stats --daily
+unreal-context-summary --stats --daily --days 7 --format json
+```
+
+- Pass `--no-stats` or set `UNREAL_CONTEXT_SUMMARY_NO_STATS=1` to skip recording a run.
+- Pass `--stats-file <path>` or set `UNREAL_CONTEXT_SUMMARY_STATS_FILE` to change where the local JSONL ledger is stored. By default it uses `%LOCALAPPDATA%\unreal-context-summary\usage.jsonl` on Windows and `${XDG_STATE_HOME:-~/.local/state}/unreal-context-summary/usage.jsonl` on macOS/Linux.
+- Recording stats is best-effort: if the ledger path is read-only or unavailable, log summarization still succeeds.
+
+This tool recognizes common Unreal log categories, AutomationTool stage markers, and MSVC and Clang-style diagnostics. It processes one local text file at a time. A clean summary cannot certify that a build, test suite, or validation run completed beyond the evidence in that file.
 
 ## License
 

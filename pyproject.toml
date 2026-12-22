@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "unreal-context-summary"
-version = "0.1.0"
+version = "0.2.0"
 description = "Compact Unreal Engine log summaries for developers, CI, and coding agents"
 readme = "README.md"
 requires-python = ">=3.10"
