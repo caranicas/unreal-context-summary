@@ -39,17 +39,23 @@ def estimate_tokens(byte_count):
 
 
 def default_stats_path():
-    override = os.environ.get(STATS_PATH_ENV)
+    override = os.environ.get(STATS_PATH_ENV, "").strip()
     if override:
         return Path(override).expanduser()
     if os.name == "nt":
-        local_app_data = os.environ.get("LOCALAPPDATA")
+        local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
         if local_app_data:
             return Path(local_app_data) / "unreal-context-summary" / "usage.jsonl"
         return Path.home() / ".unreal-context-summary" / "usage.jsonl"
-    xdg_state = os.environ.get("XDG_STATE_HOME")
+    xdg_state = os.environ.get("XDG_STATE_HOME", "").strip()
     base = Path(xdg_state).expanduser() if xdg_state else Path.home() / ".local" / "state"
     return base / "unreal-context-summary" / "usage.jsonl"
+
+
+def _resolve_stats_path(stats_path=None):
+    if stats_path is not None:
+        return Path(stats_path).expanduser()
+    return default_stats_path()
 
 
 def stats_disabled():
@@ -173,12 +179,12 @@ def build_usage_record(result, output_text, output_format, *, now=None):
 
 
 def record_usage(record, stats_path=None):
-    target = Path(stats_path) if stats_path else default_stats_path()
     try:
+        target = _resolve_stats_path(stats_path)
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=True) + "\n")
-    except OSError:
+    except (OSError, RuntimeError):
         return False
     return True
 
@@ -206,43 +212,59 @@ def _aggregate_bucket(records):
     }
 
 
+def _reject_json_constant(token):
+    raise ValueError(f"Unsupported JSON constant: {token}")
+
+
+def _nonneg_int(value):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError("Expected a nonnegative integer")
+    return value
+
+
 def _parse_record(line):
-    row = json.loads(line)
+    row = json.loads(line, parse_constant=_reject_json_constant)
     if not isinstance(row, dict):
         return None
     day_str = row.get("date")
-    if not isinstance(day_str, str):
+    if day_str is None:
         ts = row.get("ts")
         if not isinstance(ts, str):
             return None
         day_str = datetime.fromisoformat(ts).date().isoformat()
-    day = date.fromisoformat(day_str)
-    input_bytes = int(row["input_bytes"])
-    output_bytes = int(row["output_bytes"])
-    if input_bytes < 0 or output_bytes < 0:
+    elif not isinstance(day_str, str):
         return None
-    saved_bytes = int(row.get("saved_bytes", max(0, input_bytes - output_bytes)))
-    input_tokens = int(row.get("input_tokens_est", estimate_tokens(input_bytes)))
-    output_tokens = int(row.get("output_tokens_est", estimate_tokens(output_bytes)))
-    saved_tokens = int(row.get("saved_tokens_est", max(0, input_tokens - output_tokens)))
+    day = date.fromisoformat(day_str)
+    input_bytes = _nonneg_int(row["input_bytes"])
+    output_bytes = _nonneg_int(row["output_bytes"])
+    lines_read = _nonneg_int(row.get("lines_read", 0))
+    saved_bytes = min(input_bytes, _nonneg_int(row.get("saved_bytes", max(0, input_bytes - output_bytes))))
+    input_tokens = _nonneg_int(row.get("input_tokens_est", estimate_tokens(input_bytes)))
+    output_tokens = _nonneg_int(row.get("output_tokens_est", estimate_tokens(output_bytes)))
+    saved_tokens = min(input_tokens, _nonneg_int(row.get("saved_tokens_est", max(0, input_tokens - output_tokens))))
     return {
         "date": day.isoformat(),
-        "lines_read": max(0, int(row.get("lines_read", 0))),
+        "lines_read": lines_read,
         "input_bytes": input_bytes,
         "output_bytes": output_bytes,
-        "saved_bytes": max(0, saved_bytes),
-        "input_tokens_est": max(0, input_tokens),
-        "output_tokens_est": max(0, output_tokens),
-        "saved_tokens_est": max(0, saved_tokens),
+        "saved_bytes": saved_bytes,
+        "input_tokens_est": input_tokens,
+        "output_tokens_est": output_tokens,
+        "saved_tokens_est": saved_tokens,
     }
 
 
 def load_stats(stats_path=None, *, days=None, today=None):
-    target = Path(stats_path) if stats_path else default_stats_path()
+    target = _resolve_stats_path(stats_path)
+    if target.exists() and not target.is_file():
+        raise IsADirectoryError(f"Stats path is not a regular file: {target}")
     cutoff = None
     if days is not None:
+        if isinstance(days, bool) or not isinstance(days, int) or days <= 0:
+            raise ValueError("days must be a positive integer")
         anchor = today or datetime.now().astimezone().date()
-        cutoff = (anchor - timedelta(days=days - 1)).isoformat()
+        max_span = (anchor - date.min).days
+        cutoff = date.min.isoformat() if (days - 1) >= max_span else (anchor - timedelta(days=days - 1)).isoformat()
 
     records = []
     skipped = 0
@@ -254,7 +276,7 @@ def load_stats(stats_path=None, *, days=None, today=None):
                     continue
                 try:
                     parsed = _parse_record(stripped)
-                except (ValueError, KeyError, TypeError):
+                except (ValueError, KeyError, TypeError, OverflowError):
                     parsed = None
                 if parsed is None:
                     skipped += 1
@@ -280,9 +302,9 @@ def format_stats(stats, *, show_daily=False):
     summary = stats["summary"]
     lines = [
         f"Unreal Context Summary stats | {summary['runs']:,} runs | "
-        f"{summary['saved_tokens_est']:,} estimated tokens saved "
-        f"({summary['savings_pct']:.1f}% of {summary['input_tokens_est']:,} input tokens) | "
-        f"{summary['saved_bytes']:,} bytes saved ({summary['lines_read']:,} lines read)"
+        f"{summary['saved_tokens_est']:,} estimated tokens saved | "
+        f"{summary['saved_bytes']:,} of {summary['input_bytes']:,} bytes saved "
+        f"({summary['savings_pct']:.1f}%) | {summary['lines_read']:,} lines read"
     ]
     if show_daily:
         if not stats["daily"]:
@@ -291,8 +313,8 @@ def format_stats(stats, *, show_daily=False):
             for row in stats["daily"]:
                 lines.append(
                     f"  {row['date']} | {row['runs']:,} runs | "
-                    f"{row['saved_tokens_est']:,} est. tokens saved ({row['savings_pct']:.1f}%) | "
-                    f"{row['input_bytes']:,} -> {row['output_bytes']:,} bytes"
+                    f"{row['saved_tokens_est']:,} est. tokens saved | "
+                    f"{row['input_bytes']:,} -> {row['output_bytes']:,} bytes ({row['savings_pct']:.1f}%)"
                 )
     if stats["skipped_records"]:
         lines.append(f"Skipped unreadable records: {stats['skipped_records']}")
@@ -318,7 +340,10 @@ def main(argv=None):
             parser.error("cannot combine --stats with a log path")
         if args.days is not None and args.days <= 0:
             parser.error("--days must be a positive integer")
-        stats = load_stats(args.stats_file, days=args.days)
+        try:
+            stats = load_stats(args.stats_file, days=args.days)
+        except (OSError, RuntimeError, ValueError) as error:
+            parser.exit(2, f"{parser.prog}: {error}\n")
         if args.format == "json":
             print(json.dumps(stats, ensure_ascii=True, indent=2))
         else:

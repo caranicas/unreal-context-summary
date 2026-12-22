@@ -12,7 +12,9 @@ from unreal_context_summary import (
     NO_STATS_ENV,
     STATS_PATH_ENV,
     build_usage_record,
+    default_stats_path,
     estimate_tokens,
+    format_stats,
     load_stats,
     main,
     record_usage,
@@ -84,7 +86,6 @@ class StatsTests(unittest.TestCase):
             self.assertIn("FAILED | AutomationTool exit: 25", out.getvalue())
             self.assertTrue(stats_file.is_file())
 
-            # Privacy: do not store the log path or message content in the ledger.
             raw_ledger = stats_file.read_text(encoding="utf-8")
             self.assertNotIn("Cook.log", raw_ledger)
             self.assertNotIn("TestMap", raw_ledger)
@@ -107,6 +108,24 @@ class StatsTests(unittest.TestCase):
             self.assertIn("estimated tokens saved", text_out.getvalue())
             self.assertIn(payload["daily"][0]["date"], text_out.getvalue())
 
+    def test_json_format_summarization_and_env_stats_file_override(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log = root / "Build.log"
+            stats_file = root / "env_usage.jsonl"
+            log.write_text(("LogTemp: Display: Step\n" * 40) + "Result: Succeeded\n", encoding="utf-8")
+
+            with patch.dict(os.environ, {STATS_PATH_ENV: str(stats_file)}):
+                self.assertEqual(default_stats_path(), stats_file)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(main([str(log), "--format", "json"]), 0)
+                parsed = json.loads(out.getvalue())
+                self.assertEqual(parsed["status"], "succeeded")
+                record = json.loads(stats_file.read_text(encoding="utf-8").strip())
+                self.assertEqual(record["format"], "json")
+                self.assertEqual(record["output_bytes"], len(out.getvalue().encode("utf-8")))
+
     def test_no_stats_flag_and_env_skip_recording(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -123,28 +142,87 @@ class StatsTests(unittest.TestCase):
                     self.assertEqual(main([str(log)]), 0)
             self.assertFalse(stats_file.exists())
 
-    def test_load_stats_filters_days_and_skips_corrupt_lines(self):
+    def test_best_effort_recording_survives_unwritable_path_and_missing_home(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log = root / "Build.log"
+            log.write_text("Result: Succeeded\n", encoding="utf-8")
+
+            # Existing directory as stats file fails to open for append, but summarization still succeeds.
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(main([str(log), "--stats-file", str(root)]), 0)
+            self.assertIn("SUCCEEDED", out.getvalue())
+
+            # Missing home / appdata env vars should not crash summarization.
+            with patch.dict(os.environ, {}, clear=True):
+                out2 = io.StringIO()
+                with contextlib.redirect_stdout(out2):
+                    self.assertEqual(main([str(log)]), 0)
+                self.assertIn("SUCCEEDED", out2.getvalue())
+
+                # --stats should exit cleanly with status 2 instead of a traceback.
+                with contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as ctx:
+                        main(["--stats"])
+                    self.assertEqual(ctx.exception.code, 2)
+
+            # --stats with a directory path exits cleanly with status 2.
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as ctx:
+                    main(["--stats", "--stats-file", str(root)])
+                self.assertEqual(ctx.exception.code, 2)
+
+    def test_load_stats_filters_days_boundary_and_handles_corrupt_records(self):
         with tempfile.TemporaryDirectory() as folder:
             stats_file = Path(folder) / "usage.jsonl"
             sample = {"status": "succeeded", "lines_read": 100, "input_bytes": 4000}
-            old = build_usage_record(sample, "short", "text", now=datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc))
-            recent = build_usage_record(sample, "short", "text", now=datetime(2026, 12, 21, 9, 0, tzinfo=timezone.utc))
-            record_usage(old, stats_file)
-            with stats_file.open("a", encoding="utf-8") as handle:
-                handle.write("not valid json\n")
+            just_outside = build_usage_record(sample, "short", "text", now=datetime(2026, 12, 15, 9, 0, tzinfo=timezone.utc))
+            on_boundary = build_usage_record(sample, "short", "text", now=datetime(2026, 12, 16, 9, 0, tzinfo=timezone.utc))
+            recent = build_usage_record(sample, "short", "text", now=datetime(2026, 12, 22, 9, 0, tzinfo=timezone.utc))
+            record_usage(just_outside, stats_file)
+            record_usage(on_boundary, stats_file)
             record_usage(recent, stats_file)
 
-            stats = load_stats(stats_file, days=7, today=date(2026, 12, 22))
-            self.assertEqual(stats["summary"]["runs"], 1)
-            self.assertEqual([row["date"] for row in stats["daily"]], ["2026-12-21"])
-            self.assertEqual(stats["skipped_records"], 1)
+            with stats_file.open("a", encoding="utf-8") as handle:
+                handle.write("not valid json\n")
+                handle.write("[]\n")
+                handle.write('{"date": "2026-12-22", "input_bytes": Infinity, "output_bytes": 0}\n')
+                handle.write('{"date": "2026-12-22", "input_bytes": true, "output_bytes": false}\n')
+                handle.write('{"date": "2026-12-22", "input_bytes": -5, "output_bytes": 0}\n')
+                # Valid ts-only fallback and clamped saved_bytes > input_bytes
+                handle.write('{"ts": "2026-12-21T10:00:00+00:00", "input_bytes": 100, "output_bytes": 20, "saved_bytes": 999}\n')
 
-    def test_empty_stats_and_tiny_log_clamp_savings_at_zero(self):
+            stats = load_stats(stats_file, days=7, today=date(2026, 12, 22))
+            self.assertEqual([row["date"] for row in stats["daily"]], ["2026-12-16", "2026-12-21", "2026-12-22"])
+            self.assertEqual(stats["skipped_records"], 5)
+            day_21 = next(row for row in stats["daily"] if row["date"] == "2026-12-21")
+            self.assertEqual(day_21["saved_bytes"], 100)
+            self.assertEqual(day_21["savings_pct"], 100.0)
+            self.assertIn("Skipped unreadable records: 5", format_stats(stats, show_daily=True))
+
+            # Large days does not overflow date.min.
+            all_stats = load_stats(stats_file, days=1_000_000, today=date(2026, 12, 22))
+            self.assertEqual(all_stats["summary"]["runs"], 4)
+
+            with self.assertRaises(ValueError):
+                load_stats(stats_file, days=0)
+
+    def test_empty_stats_cli_and_tiny_log_clamp_savings_at_zero(self):
         with tempfile.TemporaryDirectory() as folder:
             missing = Path(folder) / "missing.jsonl"
-            empty = load_stats(missing)
-            self.assertEqual(empty["summary"]["runs"], 0)
-            self.assertEqual(empty["daily"], [])
+            text_out = io.StringIO()
+            with contextlib.redirect_stdout(text_out):
+                self.assertEqual(main(["--stats", "--daily", "--stats-file", str(missing)]), 0)
+            self.assertIn("No daily usage recorded.", text_out.getvalue())
+
+            json_out = io.StringIO()
+            with contextlib.redirect_stdout(json_out):
+                self.assertEqual(main(["--stats", "--format", "json", "--stats-file", str(missing)]), 0)
+            payload = json.loads(json_out.getvalue())
+            self.assertEqual(payload["summary"]["runs"], 0)
+            self.assertEqual(payload["daily"], [])
+
             record = build_usage_record(
                 {"status": "unknown", "lines_read": 1, "input_bytes": 10},
                 "a much longer output string than the tiny input",
