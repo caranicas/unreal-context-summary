@@ -23,7 +23,7 @@ Compare the ZIP's SHA-256 digest with the release's `SHA256SUMS` using `Get-File
 
 ### Install from a release file or source
 
-For an offline install, download the wheel from the GitHub release and run this command in the download directory.
+For an offline install, download the wheel from the GitHub release. Use its exact filename in place of the example below.
 
 ```sh
 python -m pip install unreal_context_summary-0.3.0-py3-none-any.whl
@@ -121,7 +121,9 @@ Run `python tools/benchmark.py` from the repository root. The [benchmark](https:
 
 The search keeps lines matching `error|warning|fatal|failed|result:|exitcode` without regard to case. Search returns fewer bytes for isolated messages. Grouping helps most with repeated failures. These figures measure text size only. They omit follow-up reads, model tokens and diagnosis time.
 
-## Test a change
+## Test and release a change
+
+Merge a qualifying pull request to build and publish a new version. The [release guide](https://github.com/caranicas/unreal-context-summary/blob/main/RELEASING.md) covers version labels, automatic checks, skipped releases and safe retries.
 
 Run `python -m unittest discover -s tests` from a checkout. To check packaging in a fresh virtual environment, run these commands with an empty `dist` directory.
 
