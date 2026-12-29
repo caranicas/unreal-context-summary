@@ -154,8 +154,10 @@ class StatsTests(unittest.TestCase):
                 self.assertEqual(main([str(log), "--stats-file", str(root)]), 0)
             self.assertIn("SUCCEEDED", out.getvalue())
 
-            # Missing home / appdata env vars should not crash summarization.
-            with patch.dict(os.environ, {}, clear=True):
+            # Unix can still resolve a home via the account database without HOME.
+            with patch.dict(os.environ, {}, clear=True), patch.object(
+                Path, "home", side_effect=RuntimeError("Home unavailable")
+            ):
                 out2 = io.StringIO()
                 with contextlib.redirect_stdout(out2):
                     self.assertEqual(main([str(log)]), 0)

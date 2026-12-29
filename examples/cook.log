@@ -1,0 +1,5 @@
+********** COOK COMMAND STARTED **********
+LogCook: Warning: Slow save
+LogCook: Error: Unable to load /Game/Maps/Arena
+LogCook: Error: Unable to load /Game/Maps/Arena
+AutomationTool exiting with ExitCode=25 (Error_UnknownCookFailure)

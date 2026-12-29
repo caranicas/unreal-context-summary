@@ -1,16 +1,32 @@
 # Unreal Context Summary
 
-Save coding-agent tokens by turning Unreal Engine logs into short build, cook, package, and editor diagnostics. The CLI reads the log locally and prints the most actionable lines with references back to the original file. It works with an existing log and leaves that file intact.
+Find the first errors in an Unreal Engine build, cook, package, or editor log. The command groups repeated messages and gives you line numbers for follow-up. It reads the file locally and leaves it intact. You can run it on a machine without Unreal Engine or an AI assistant.
 
 ## Install
 
-Python 3.10 or later is required. There are no runtime dependencies beyond Python.
+Use Python 3.10 or later in a virtual environment. Installing from GitHub requires Git. There are no runtime dependencies beyond Python.
 
 ```sh
 python -m pip install git+https://github.com/caranicas/unreal-context-summary.git
 ```
 
-From a local checkout, use `python -m pip install .` or run `python unreal_context_summary.py` directly.
+From a local checkout or unpacked source archive, use `python -m pip install .` or run `python unreal_context_summary.py` directly. If the command is outside your PATH, use `python -m unreal_context_summary` with the same interpreter you installed into.
+
+## Try a failed cook
+
+From the source directory, run the [sample log](examples/cook.log) through the installed command. The sample uses synthetic data and `--no-stats` keeps it out of your usage history.
+
+```sh
+unreal-context-summary examples/cook.log --no-stats
+```
+
+```text
+FAILED | last stage: cook | AutomationTool exit: 25 | 0 fatal, 2 errors, 1 warnings
+ERROR line 3 [cook] | LogCook: Error: Unable to load /Game/Maps/Arena (x2)
+WARNING line 2 [cook] | LogCook: Warning: Slow save
+```
+
+The last line gives the full path to the original log. Start at line 3 to investigate the missing map.
 
 ## Use
 
@@ -22,19 +38,15 @@ unreal-context-summary /path/to/UnrealBuildTool/Log.txt --format json
 
 The summary gives you the run status, the last recognized AutomationTool stage, diagnostic counts, and the log path. Fatal messages and errors appear before warnings. Identical messages in the same stage are grouped with an occurrence count, and the first occurrence includes a log line number. When present, up to three recognized call-stack entries are shown separately.
 
-For example, a failed cook might read:
-
-```text
-FAILED | last stage: cook | AutomationTool exit: 25 | 0 fatal, 2 errors, 0 warnings
-ERROR line 418 [cook] | LogCook: Error: Unable to load /Game/Maps/Arena (x2)
-Full log (1,240 lines): C:\logs\Log.txt
-```
+For an agent, start with the summary and read the lines around a reported diagnostic when you need context. Check `omitted_diagnostics` in JSON to see how many distinct messages were left out. The default limit is eight. Review paths and log excerpts for sensitive information before sharing the output.
 
 `UNKNOWN` means the log has neither a recognized failure nor a UBT or AutomationTool success marker. Editor logs often look like this. The CLI exits with `0` when it can summarize the log, even if the Unreal run failed. In CI, keep the original build process exit code and use the summary for diagnostics.
 
 ## Track estimated token savings
 
 Each summarization appends a small local aggregate record (timestamp, local date, run status, line count, decoded UTF-8 input bytes, output bytes, and estimated tokens saved at ~4 bytes per token) without storing log paths or message text.
+
+The estimate compares the summary with sending the entire log. An agent that would otherwise read a few matching lines may save less or even use more. The tool has no access to model usage or billing records.
 
 ```sh
 unreal-context-summary --stats
