@@ -26,8 +26,7 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.assets("latest")
 
-    def test_preview_real_git_path_selection(self):
-        self.assertTrue(release.run("git", "--version").startswith("git version"))
+    def test_preview_path_selection(self):
         with tempfile.TemporaryDirectory() as folder:
             event = Path(folder) / "event"
             summary = Path(folder) / "summary"
@@ -35,10 +34,25 @@ class ReleaseTests(unittest.TestCase):
                 "base": {"sha": "base"}, "head": {"sha": "head"}, "labels": []}}))
             with patch.dict("os.environ", {"GITHUB_EVENT_PATH": str(event),
                                           "GITHUB_STEP_SUMMARY": str(summary)}), patch.object(
-                    release, "run", return_value="README.md") as run:
+                    release, "changed_paths", return_value=["README.md"]) as run:
                 release.preview()
                 self.assertIn("base...head", run.call_args.args)
             self.assertIn("**skip**", summary.read_text())
+
+    def test_non_ascii_docs_are_not_a_release(self):
+        with tempfile.TemporaryDirectory() as folder:
+            def git(*args):
+                return release.run("git", "-C", folder, *args)
+            git("init", "-q")
+            empty = git("write-tree")
+            path = Path(folder) / "docs" / "café.md"
+            path.parent.mkdir()
+            path.write_text("example")
+            git("add", "docs")
+            changed = git("write-tree")
+            paths = release.changed_paths(empty, changed, cwd=folder)
+            self.assertEqual(paths, ["docs/café.md"])
+            self.assertEqual(release.change_level([], paths), "skip")
 
     def test_merged_commit_retry_and_out_of_order(self):
         merged = [{"merged_at": "now", "base": {"ref": "main"}, "labels": [], "merge_commit_sha": "new"}]
@@ -89,10 +103,11 @@ class ReleaseTests(unittest.TestCase):
     def test_plan_from_merged_labels(self, run):
         pulls = [{"merged_at": "now", "base": {"ref": "main"}, "merge_commit_sha": "new",
                   "labels": [{"name": "release:minor"}]}]
-        run.side_effect = ["file.py", json.dumps(pulls), "v1.2.3", "old", "old"]
+        run.side_effect = [json.dumps(pulls), "v1.2.3", "old", "old"]
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / "output"
-            with patch.dict("os.environ", {"GITHUB_OUTPUT": str(output)}):
+            with patch.dict("os.environ", {"GITHUB_OUTPUT": str(output)}), patch.object(
+                    release, "changed_paths", return_value=["file.py"]):
                 release.plan()
             self.assertEqual(output.read_text(), "tag=v1.3.0\nversion=1.3.0\n")
 
@@ -105,21 +120,32 @@ class ReleaseTests(unittest.TestCase):
             root = Path(folder)
             for name in release.assets(tag):
                 (root / name).write_bytes(b"fixture")
-            run.side_effect = ["[]", "", "", '{"assets": []}']
+            run.side_effect = ["[]", "v1.2.2", "", "", '{"assets": []}']
             with self.assertRaisesRegex(ValueError, "checksums"):
                 release.release(tag, root)
             self.assertFalse(any("edit" in item.args for item in run.call_args_list))
             remote = [{"name": name, "digest": "sha256:" + digest}
                       for name, digest in release.hashes(root).items()]
             (root / "SHA256SUMS").unlink()
-            run.side_effect = [json.dumps([[draft]]), "", json.dumps({"assets": remote}), ""]
+            run.side_effect = [json.dumps([[draft]]), "v1.2.2", "", json.dumps({"assets": remote}), ""]
             release.release(tag, root)
             self.assertIn("--draft=false", run.call_args.args)
             (root / "SHA256SUMS").unlink()
             draft["target_commitish"] = "other"
-            run.side_effect = [json.dumps([[draft]])]
+            run.side_effect = [json.dumps([[draft]]), ""]
             with self.assertRaisesRegex(ValueError, "different commit"):
                 release.release(tag, root)
+
+    @patch.dict("os.environ", {"GITHUB_SHA": "old"})
+    @patch.object(release, "assemble")
+    @patch.object(release, "run")
+    def test_failed_job_retry_cannot_roll_back_latest(self, run, assemble):
+        draft = {"draft": True, "tag_name": "v0.3.1", "target_commitish": "old"}
+        for releases in ([], [draft]):
+            run.side_effect = [json.dumps([releases]), "v0.3.0\nv0.4.0"]
+            with self.assertRaisesRegex(ValueError, "Stale plan"):
+                release.release("v0.3.1")
+        self.assertFalse(any("release" in item.args for item in run.call_args_list))
 
     @patch.dict("os.environ", {"GITHUB_SHA": "new"})
     @patch.object(release, "assemble")

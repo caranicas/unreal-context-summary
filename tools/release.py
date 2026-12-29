@@ -17,6 +17,15 @@ def run(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
+def changed_paths(*revisions, cwd=None):
+    data = subprocess.check_output(["git", "diff", "--name-only", "-z", "--no-renames", *revisions], cwd=cwd)
+    return [os.fsdecode(path) for path in data.split(b"\0") if path]
+
+
+def version_key(tag):
+    return tuple(map(int, TAG.fullmatch(tag).groups()))
+
+
 def change_level(labels, paths):
     choices = {label[8:] for label in labels if label.startswith("release:")}
     if choices:
@@ -33,7 +42,7 @@ def change_level(labels, paths):
 
 
 def bump(tag, level):
-    numbers = list(map(int, TAG.fullmatch(tag).groups()))
+    numbers = list(version_key(tag))
     index = LEVELS.index(level)
     numbers[index] += 1
     numbers[index + 1:] = [0] * (2 - index)
@@ -51,7 +60,7 @@ def select_tag(sha, before, pulls, tags, paths):
     level = change_level([label["name"] for label in matches[0]["labels"]], paths)
     if level == "skip":
         return ""
-    latest = max(tags, key=lambda tag: tuple(map(int, TAG.fullmatch(tag).groups())))
+    latest = max(tags, key=version_key)
     if tags[latest] not in before:
         raise ValueError("A newer version already exists outside this commit's history")
     return bump(latest, level)
@@ -61,7 +70,7 @@ def plan():
     sha = os.environ["GITHUB_SHA"]
     repo = os.environ["GITHUB_REPOSITORY"]
     base = os.environ["BEFORE"]
-    paths = run("git", "diff", "--name-only", "--no-renames", base, sha).splitlines()
+    paths = changed_paths(base, sha)
     pulls = json.loads(run("gh", "api", f"repos/{repo}/commits/{sha}/pulls"))
     tags = {tag: run("git", "rev-list", "-1", tag)
             for tag in run("git", "tag", "--list", "v*").splitlines() if TAG.fullmatch(tag)}
@@ -75,8 +84,7 @@ def plan():
 def preview():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     pr = event["pull_request"]
-    paths = run("git", "diff", "--name-only", "--no-renames",
-                pr["base"]["sha"] + "..." + pr["head"]["sha"]).splitlines()
+    paths = changed_paths(pr["base"]["sha"] + "..." + pr["head"]["sha"])
     level = change_level([label["name"] for label in pr["labels"]], paths)
     print(f"Release policy: {level}")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
@@ -116,6 +124,10 @@ def release(tag, folder=Path("artifacts")):
             raise ValueError("Refusing to replace an existing release")
         print(f"Reusing published assets for {tag}")
         return
+    # A failed-job retry can reuse a plan made before another release shipped.
+    current = run("git", "tag", "--list", "v*").splitlines()
+    if any(TAG.fullmatch(other) and version_key(other) >= version_key(tag) for other in current):
+        raise ValueError("Stale plan or conflicting tag. Refusing to change the latest release.")
     if found and found["target_commitish"] != sha:
         raise ValueError("A different commit owns this draft")
     if not found:
