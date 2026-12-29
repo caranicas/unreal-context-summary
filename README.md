@@ -4,7 +4,22 @@ Find the first errors in an Unreal Engine build, cook, package, or editor log. T
 
 ## Install
 
-Use Python 3.10 or later in a virtual environment. Installing from GitHub requires Git. There are no runtime dependencies beyond Python.
+### Standalone download
+
+Download a ZIP from [GitHub Releases](https://github.com/caranicas/unreal-context-summary/releases/latest). Choose Windows x64, Linux x64 (built on Ubuntu 22.04), or macOS Apple silicon. These builds include Python. They are unsigned and the macOS binary is not notarized. If your device blocks unsigned apps, use the Python package.
+
+Compare the ZIP's SHA-256 digest with the release's `SHA256SUMS` using `Get-FileHash` on Windows or `shasum -a 256` on macOS and Linux. Extract the ZIP. From the extracted directory, run `.\unreal-context-summary.exe --version` in PowerShell or `./unreal-context-summary --version` on Unix. Use `chmod +x unreal-context-summary` if the executable bit was lost. Put the program on your PATH to use the commands below.
+
+### Python package
+
+Use Python 3.10 or later in a virtual environment. Download the wheel from the same release and run the following command in the download directory.
+
+```sh
+python -m pip install unreal_context_summary-0.3.0-py3-none-any.whl
+unreal-context-summary --version
+```
+
+To install the latest main branch with Git, run the following command. There are no runtime dependencies beyond Python.
 
 ```sh
 python -m pip install git+https://github.com/caranicas/unreal-context-summary.git
@@ -14,7 +29,7 @@ From a local checkout or unpacked source archive, use `python -m pip install .` 
 
 ## Try a failed cook
 
-From the source directory, run the [sample log](examples/cook.log) through the installed command. The sample uses synthetic data and `--no-stats` keeps it out of your usage history.
+From the source directory, run the [sample log](https://github.com/caranicas/unreal-context-summary/blob/main/examples/cook.log) through the installed command. The sample uses synthetic data and `--no-stats` keeps it out of your usage history.
 
 ```sh
 unreal-context-summary examples/cook.log --no-stats
@@ -42,6 +57,30 @@ For an agent, start with the summary and read the lines around a reported diagno
 
 `UNKNOWN` means the log has neither a recognized failure nor a UBT or AutomationTool success marker. Editor logs often look like this. The CLI exits with `0` when it can summarize the log, even if the Unreal run failed. In CI, keep the original build process exit code and use the summary for diagnostics.
 
+## Use with a coding agent
+
+Install the CLI where the agent runs. Extract `unreal-context-summary-skill.zip` from the release into your agent's skills directory, or copy [skills/unreal-context-summary](https://github.com/caranicas/unreal-context-summary/tree/main/skills/unreal-context-summary) from a checkout. For a project using Codex, the destination is `.agents/skills/unreal-context-summary/SKILL.md`. Start a new session and ask the agent to use the skill on a log. The skill disables local stats for its calls.
+
+For agents without skills, add this to the project's instructions.
+
+> Run `unreal-context-summary "<log>" --no-stats` first. Check the original lines around the first actionable diagnostic and report the evidence. Keep the original build exit code and test reports.
+
+## Use in GitHub Actions
+
+Add this step after your build on a runner with Bash and Python 3.10+ available as `python`. Supply a log path relative to the workspace or an absolute path. Use logs you can disclose to everyone who can read the workflow output.
+
+```yaml
+- name: Summarize Unreal log
+  if: always() && hashFiles('Saved/Logs/MyGame.log') != ''
+  id: unreal
+  uses: caranicas/unreal-context-summary@v0.3.0
+  with:
+    log: Saved/Logs/MyGame.log
+    limit: '5'
+```
+
+The [Action](https://github.com/caranicas/unreal-context-summary/blob/main/action.yml) prints the summary without recording stats. Read `steps.unreal.outputs.status` for `failed`, `succeeded`, or `unknown`. A failed Unreal run can produce a successful summary step. Missing files and invalid limits fail the step.
+
 ## Track estimated token savings
 
 Each summarization appends a small local aggregate record (timestamp, local date, run status, line count, decoded UTF-8 input bytes, output bytes, and estimated tokens saved at ~4 bytes per token) without storing log paths or message text.
@@ -60,6 +99,30 @@ unreal-context-summary --stats --daily --days 7 --format json
 
 This tool recognizes common Unreal log categories, AutomationTool stage markers, and MSVC and Clang-style diagnostics. It processes one local text file at a time. A clean summary cannot certify that a build, test suite, or validation run completed beyond the evidence in that file.
 
+## Reproduce the benchmark
+
+Run `python tools/benchmark.py` from the repository root. The [benchmark](https://github.com/caranicas/unreal-context-summary/blob/main/tools/benchmark.py) generates three synthetic logs with 1,000 routine lines each. It checks the outcome, first diagnostic, line number and repeat count. It measures UTF-8 bytes with LF line endings and a fixed filename.
+
+| Case | Full log | Numbered matching lines | Summary |
+| --- | ---: | ---: | ---: |
+| Compiler error | 30,080 | 95 | 176 |
+| Cook error repeated 200 times | 39,653 | 10,663 | 204 |
+| Successful run with one warning | 30,061 | 71 | 142 |
+
+The search keeps lines matching `error|warning|fatal|failed|result:|exitcode` without regard to case. Search returns fewer bytes for isolated messages. Grouping helps most with repeated failures. These figures measure text size only. They omit follow-up reads, model tokens and diagnosis time.
+
+## Test a change
+
+Run `python -m unittest discover -s tests` from a checkout. To check packaging in a fresh virtual environment, run these commands with an empty `dist` directory.
+
+```sh
+python -m pip install build twine
+python -m build
+python -m twine check --strict "dist/*"
+python -m pip install --no-index --find-links dist unreal-context-summary
+python tests/check_install.py
+```
+
 ## License
 
-[MIT](LICENSE).
+[MIT](https://github.com/caranicas/unreal-context-summary/blob/main/LICENSE).

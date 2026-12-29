@@ -20,4 +20,4 @@ runs:
       env:
         UCS_LOG: ${{ inputs.log }}
         UCS_LIMIT: ${{ inputs.limit }}
-      run: python -I "$GITHUB_ACTION_PATH/tools/action.py"
+      run: python -I -X utf8 "$GITHUB_ACTION_PATH/tools/action.py"
