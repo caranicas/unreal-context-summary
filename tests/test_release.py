@@ -1,15 +1,34 @@
 import io
 import json
+from subprocess import CompletedProcess
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from tools import release
-from tools.verify_pypi import verify, wait_for_files
+from tools.verify_pypi import install_from_index, verify, wait_for_files
 
 
 class ReleaseTests(unittest.TestCase):
+    @patch("time.sleep")
+    @patch("tools.verify_pypi.subprocess.run")
+    def test_delayed_index_and_terminal_failures(self, run, sleep):
+        requirement = "unreal-context-summary==0.3.1"
+        missing = CompletedProcess([], 1, stderr=f"ERROR: No matching distribution found for {requirement}")
+        run.side_effect = [missing, CompletedProcess([], 0)]
+        install_from_index("0.3.1")
+        sleep.assert_called_once_with(10)
+        self.assertEqual(run.call_args.args[0][-1], requirement)
+        run.side_effect = [CompletedProcess([], 1, stderr="hash mismatch")]
+        with self.assertRaisesRegex(SystemExit, "hash mismatch"):
+            install_from_index("0.3.1")
+        run.reset_mock()
+        run.side_effect = [missing] * 12
+        with self.assertRaisesRegex(SystemExit, "No matching distribution"):
+            install_from_index("0.3.1")
+        self.assertEqual(run.call_count, 12)
+
     def test_policy(self):
         for path in ["README.md", "docs/api.md", "tests/test_release.py",
                      ".github/dependabot.yml", "tools/benchmark.py"]:

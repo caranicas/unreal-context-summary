@@ -125,10 +125,9 @@ jobs:
         run: |
           gh release download "$RELEASE_VERSION" -p SHA256SUMS
           export RELEASE_VERSION="${RELEASE_VERSION#v}"
-          python tools/verify_pypi.py "$RELEASE_VERSION"
           python -m venv .venv
           source .venv/bin/activate
-          python -m pip install --no-cache-dir --index-url https://pypi.org/simple --retries 5 "unreal-context-summary==$RELEASE_VERSION"
+          python tools/verify_pypi.py "$RELEASE_VERSION"
           python tests/check_install.py
 
   outcome:

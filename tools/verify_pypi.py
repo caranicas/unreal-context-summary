@@ -1,6 +1,7 @@
 """Verify both Python distributions against the GitHub release manifest."""
 import json
 from pathlib import Path
+import subprocess
 import sys
 import time
 from urllib.error import URLError
@@ -36,5 +37,22 @@ def wait_for_files(version, manifest):
         raise SystemExit("Timed out waiting for the complete PyPI release")
 
 
+def install_from_index(version):
+    # PyPI's JSON endpoint can update before the Simple index used by pip.
+    requirement = f"unreal-context-summary=={version}"
+    for attempt in range(12):
+        result = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+             "--no-cache-dir", "--index-url", "https://pypi.org/simple", requirement],
+            stderr=subprocess.PIPE, text=True)
+        if result.returncode == 0:
+            return
+        if attempt == 11 or f"No matching distribution found for {requirement}" not in result.stderr:
+            raise SystemExit(result.stderr)
+        print(f"Waiting for {requirement} on the package index", flush=True)
+        time.sleep(10)
+
+
 if __name__ == "__main__":
     wait_for_files(sys.argv[1], Path("SHA256SUMS").read_text(encoding="ascii"))
+    install_from_index(sys.argv[1])

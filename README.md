@@ -26,7 +26,7 @@ Compare the ZIP's SHA-256 digest with the release's `SHA256SUMS` using `Get-File
 For an offline install, download the wheel from the GitHub release. Use its exact filename in place of the example below.
 
 ```sh
-python -m pip install unreal_context_summary-0.3.0-py3-none-any.whl
+python -m pip install unreal_context_summary-0.3.1-py3-none-any.whl
 ```
 
 To install the latest main branch with Git, run the following command.
@@ -83,7 +83,7 @@ Add this step after your build on a runner with Bash and Python 3.10+ available 
 - name: Summarize Unreal log
   if: always() && hashFiles('Saved/Logs/MyGame.log') != ''
   id: unreal
-  uses: caranicas/unreal-context-summary@v0.3.0
+  uses: caranicas/unreal-context-summary@v0.3.1
   with:
     log: Saved/Logs/MyGame.log
     limit: '5'
