@@ -1,0 +1,23 @@
+name: Unreal Context Summary
+description: Print a bounded Unreal log summary and expose the detected run status
+author: caranicas
+inputs:
+  log:
+    description: Path to one existing Unreal log
+    required: true
+  limit:
+    description: Maximum number of distinct diagnostics
+    default: "8"
+outputs:
+  status:
+    description: Detected run status (failed, succeeded, or unknown)
+    value: ${{ steps.inspect.outputs.status }}
+runs:
+  using: composite
+  steps:
+    - id: inspect
+      shell: bash
+      env:
+        UCS_LOG: ${{ inputs.log }}
+        UCS_LIMIT: ${{ inputs.limit }}
+      run: python -I -X utf8 "$GITHUB_ACTION_PATH/tools/action.py"

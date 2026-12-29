@@ -1,0 +1,34 @@
+name: Publish released distributions to PyPI
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published GitHub release tag
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Fetch and verify published assets
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" == false ]]
+          base="unreal_context_summary-${TAG#v}"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$base.tar.gz" -p "$base-py3-none-any.whl" -p SHA256SUMS
+          for file in "$base.tar.gz" "$base-py3-none-any.whl"; do
+            sha256sum "$file" | grep -Fx -f - SHA256SUMS
+          done
+          mkdir dist
+          mv "$base.tar.gz" "$base-py3-none-any.whl" dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

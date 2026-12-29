@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 
+__version__ = "0.3.0"
 
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 PREFIX = re.compile(r"^(?:\[[^\]]+\]\s*)+|^(?:UATHelper|RunUAT):\s+(?:(?:Packaging|Cooking|Building|Deploying)(?: \([^)]*\))?:\s+)?", re.I)
@@ -323,6 +324,7 @@ def format_stats(stats, *, show_daily=False):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=f"unreal-context-summary {__version__}")
     parser.add_argument("log", nargs="?", type=Path, help="Path to an Unreal, UBT, or AutomationTool text log")
     parser.add_argument("--format", choices=("text", "json"), default="text")
     parser.add_argument("--limit", type=int, default=8, help="Maximum distinct diagnostics to show (default: 8)")

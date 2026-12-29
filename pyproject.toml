@@ -4,18 +4,29 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "unreal-context-summary"
-version = "0.2.0"
+dynamic = ["version"]
 description = "Compact Unreal Engine log summaries for developers, CI, and coding agents"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
+keywords = ["unreal-engine", "logs", "diagnostics", "cli"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Software Development :: Build Tools",
+]
 
 [project.scripts]
 unreal-context-summary = "unreal_context_summary:main"
 
 [project.urls]
 Repository = "https://github.com/caranicas/unreal-context-summary"
+Issues = "https://github.com/caranicas/unreal-context-summary/issues"
 
 [tool.setuptools]
 py-modules = ["unreal_context_summary"]
+
+[tool.setuptools.dynamic]
+version = {attr = "unreal_context_summary.__version__"}
