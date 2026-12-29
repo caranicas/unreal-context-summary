@@ -1,5 +1,7 @@
 name: Release
 on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
   workflow_dispatch:
@@ -11,10 +13,20 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: main-releases
+  group: ${{ github.event_name == 'pull_request' && github.run_id || 'main-releases' }}
   queue: max
 
 jobs:
+  release-policy:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python tools/release.py preview
+
   plan:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -120,7 +132,7 @@ jobs:
           python tests/check_install.py
 
   outcome:
-    if: always()
+    if: always() && github.event_name != 'pull_request'
     needs: [plan, check, github-release, publish, verify]
     runs-on: ubuntu-latest
     steps:

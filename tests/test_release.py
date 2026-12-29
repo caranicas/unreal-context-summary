@@ -1,3 +1,4 @@
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -5,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from tools import release
-from tools.verify_pypi import verify
+from tools.verify_pypi import verify, wait_for_files
 
 
 class ReleaseTests(unittest.TestCase):
@@ -22,6 +23,22 @@ class ReleaseTests(unittest.TestCase):
         for labels in [["release:typo"], ["release:minor", "release:major"]]:
             with self.assertRaises(ValueError):
                 release.change_level(labels, [])
+        with self.assertRaises(ValueError):
+            release.assets("latest")
+
+    def test_preview_real_git_path_selection(self):
+        self.assertTrue(release.run("git", "--version").startswith("git version"))
+        with tempfile.TemporaryDirectory() as folder:
+            event = Path(folder) / "event"
+            summary = Path(folder) / "summary"
+            event.write_text(json.dumps({"pull_request": {
+                "base": {"sha": "base"}, "head": {"sha": "head"}, "labels": []}}))
+            with patch.dict("os.environ", {"GITHUB_EVENT_PATH": str(event),
+                                          "GITHUB_STEP_SUMMARY": str(summary)}), patch.object(
+                    release, "run", return_value="README.md") as run:
+                release.preview()
+                self.assertIn("base...head", run.call_args.args)
+            self.assertIn("**skip**", summary.read_text())
 
     def test_merged_commit_retry_and_out_of_order(self):
         merged = [{"merged_at": "now", "base": {"ref": "main"}, "labels": [], "merge_commit_sha": "new"}]
@@ -43,6 +60,12 @@ class ReleaseTests(unittest.TestCase):
         manifest = "".join(f"abc  {name}\n" for name in names)
         files = [{"filename": name, "digests": {"sha256": "abc"}} for name in names]
         self.assertTrue(verify("1.2.3", manifest, files))
+        response = io.StringIO(json.dumps({"urls": files}))
+        with patch("tools.verify_pypi.urlopen", side_effect=[TimeoutError(), response]), patch("time.sleep"):
+            wait_for_files("1.2.3", manifest)
+        with patch("tools.verify_pypi.urlopen", side_effect=TimeoutError()), patch("time.sleep"):
+            with self.assertRaises(SystemExit):
+                wait_for_files("1.2.3", manifest)
         self.assertFalse(verify("1.2.3", manifest, files[:1]))
         with self.assertRaises(ValueError):
             verify("1.2.3", "", files)
@@ -60,6 +83,43 @@ class ReleaseTests(unittest.TestCase):
                     (root / name).write_bytes(b"fixture")
             release.assemble(root, "v1.2.3")
             self.assertEqual(len((root / "SHA256SUMS").read_text().splitlines()), 6)
+
+    @patch.dict("os.environ", {"GITHUB_SHA": "new", "BEFORE": "old", "GITHUB_REPOSITORY": "example/repo"})
+    @patch.object(release, "run")
+    def test_plan_from_merged_labels(self, run):
+        pulls = [{"merged_at": "now", "base": {"ref": "main"}, "merge_commit_sha": "new",
+                  "labels": [{"name": "release:minor"}]}]
+        run.side_effect = ["file.py", json.dumps(pulls), "v1.2.3", "old", "old"]
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "output"
+            with patch.dict("os.environ", {"GITHUB_OUTPUT": str(output)}):
+                release.plan()
+            self.assertEqual(output.read_text(), "tag=v1.3.0\nversion=1.3.0\n")
+
+    @patch.dict("os.environ", {"GITHUB_SHA": "new"})
+    @patch.object(release, "run")
+    def test_draft_retry_and_digest_mismatch(self, run):
+        tag = "v1.2.3"
+        draft = {"draft": True, "tag_name": tag, "target_commitish": "new"}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name in release.assets(tag):
+                (root / name).write_bytes(b"fixture")
+            run.side_effect = ["[]", "", "", '{"assets": []}']
+            with self.assertRaisesRegex(ValueError, "checksums"):
+                release.release(tag, root)
+            self.assertFalse(any("edit" in item.args for item in run.call_args_list))
+            remote = [{"name": name, "digest": "sha256:" + digest}
+                      for name, digest in release.hashes(root).items()]
+            (root / "SHA256SUMS").unlink()
+            run.side_effect = [json.dumps([[draft]]), "", json.dumps({"assets": remote}), ""]
+            release.release(tag, root)
+            self.assertIn("--draft=false", run.call_args.args)
+            (root / "SHA256SUMS").unlink()
+            draft["target_commitish"] = "other"
+            run.side_effect = [json.dumps([[draft]])]
+            with self.assertRaisesRegex(ValueError, "different commit"):
+                release.release(tag, root)
 
     @patch.dict("os.environ", {"GITHUB_SHA": "new"})
     @patch.object(release, "assemble")

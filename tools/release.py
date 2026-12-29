@@ -24,9 +24,10 @@ def change_level(labels, paths):
             raise ValueError("Choose exactly one release:major, minor, patch or skip label")
         return choices.pop()
     for path in paths:
-        if path.startswith(("docs/", "tests/", ".github/")) or path.endswith(".md") and not path.startswith("skills/"):
+        if path.startswith(("docs/", "tests/", ".github/")) or (
+                path.endswith(".md") and not path.startswith("skills/")):
             continue
-        if path not in {".gitignore", "tools/benchmark.py"}:
+        if path not in {".gitignore", "tools/benchmark.py", "tools/release.py", "tools/verify_pypi.py"}:
             return "patch"
     return "skip"
 
@@ -71,6 +72,17 @@ def plan():
         print(f"version={tag[1:]}", file=output)
 
 
+def preview():
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    pr = event["pull_request"]
+    paths = run("git", "diff", "--name-only", "--no-renames",
+                pr["base"]["sha"] + "..." + pr["head"]["sha"]).splitlines()
+    level = change_level([label["name"] for label in pr["labels"]], paths)
+    print(f"Release policy: {level}")
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+        print(f"Release policy on merge: **{level}**", file=summary)
+
+
 def assets(tag):
     if not TAG.fullmatch(tag):
         raise ValueError("Expected vMAJOR.MINOR.PATCH")
@@ -94,9 +106,8 @@ def assemble(folder, tag):
         "".join(f"{files[name]}  {name}\n" for name in sorted(files)), encoding="ascii")
 
 
-def release(tag):
+def release(tag, folder=Path("artifacts")):
     sha = os.environ["GITHUB_SHA"]
-    folder = Path("artifacts")
     assemble(folder, tag)
     releases = json.loads(run("gh", "api", "--paginate", "--slurp", "repos/{owner}/{repo}/releases"))
     found = next((r for page in releases for r in page if r["tag_name"] == tag), None)
@@ -118,9 +129,11 @@ def release(tag):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "plan":
+    if sys.argv[1] == "preview":
+        preview()
+    elif sys.argv[1] == "plan":
         plan()
     elif sys.argv[1] == "release":
         release(sys.argv[2])
     else:
-        raise SystemExit("Expected plan or release")
+        raise SystemExit("Expected preview, plan or release")

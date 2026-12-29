@@ -20,10 +20,8 @@ def verify(version, manifest, urls):
     return actual == expected
 
 
-if __name__ == "__main__":
-    version = sys.argv[1]
+def wait_for_files(version, manifest):
     url = f"https://pypi.org/pypi/unreal-context-summary/{version}/json"
-    manifest = Path("SHA256SUMS").read_text(encoding="ascii")
     for attempt in range(12):
         if attempt:
             time.sleep(10)
@@ -36,3 +34,7 @@ if __name__ == "__main__":
             print(error)
     else:
         raise SystemExit("Timed out waiting for the complete PyPI release")
+
+
+if __name__ == "__main__":
+    wait_for_files(sys.argv[1], Path("SHA256SUMS").read_text(encoding="ascii"))
