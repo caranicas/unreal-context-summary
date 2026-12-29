@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools>=77", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -26,7 +26,8 @@ Repository = "https://github.com/caranicas/unreal-context-summary"
 Issues = "https://github.com/caranicas/unreal-context-summary/issues"
 
 [tool.setuptools]
-py-modules = ["unreal_context_summary"]
+py-modules = ["unreal_context_summary", "_unreal_context_summary_version"]
 
-[tool.setuptools.dynamic]
-version = {attr = "unreal_context_summary.__version__"}
+[tool.setuptools_scm]
+version_file = "_unreal_context_summary_version.py"
+fallback_version = "0.0.0.dev0"

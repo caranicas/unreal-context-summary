@@ -10,10 +10,13 @@ import os
 from pathlib import Path
 import re
 
-__version__ = "0.3.0"
+try:
+    from _unreal_context_summary_version import __version__
+except ImportError:
+    __version__ = "unbuilt"
 
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-PREFIX = re.compile(r"^(?:\[[^\]]+\]\s*)+|^(?:UATHelper|RunUAT):\s+(?:(?:Packaging|Cooking|Building|Deploying)(?: \([^)]*\))?:\s+)?", re.I)
+PREFIX = re.compile(r"^(?:\[(?!Callstack\])[^\]]+\]\s*)+|^(?:UATHelper|RunUAT):\s+(?:(?:Packaging|Cooking|Building|Deploying)(?: \([^)]*\))?:\s+)?", re.I)
 EXIT = re.compile(r"\bAutomationTool exiting with ExitCode\s*=\s*(-?\d+)", re.I)
 BUILD_RESULT = re.compile(r"^Result:\s*(Succeeded|Failed\b.*)", re.I)
 STAGE = re.compile(r"\*{3,}\s*(BUILD|COOK|STAGE|PACKAGE|DEPLOY|ARCHIVE) COMMAND STARTED", re.I)
@@ -179,9 +182,11 @@ def build_usage_record(result, output_text, output_format, *, now=None):
     }
 
 
-def record_usage(record, stats_path=None):
+def record_usage(record, stats_path=None, *, source=None):
     try:
         target = _resolve_stats_path(stats_path)
+        if source is not None and target.exists() and target.samefile(source):
+            return False
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=True) + "\n")
@@ -366,7 +371,7 @@ def main(argv=None):
     rendered = json.dumps(result, ensure_ascii=True, indent=2) if args.format == "json" else format_summary(result)
     print(rendered)
     if not args.no_stats and not stats_disabled():
-        record_usage(build_usage_record(result, rendered, args.format), args.stats_file)
+        record_usage(build_usage_record(result, rendered, args.format), args.stats_file, source=args.log)
     return 0
 
 

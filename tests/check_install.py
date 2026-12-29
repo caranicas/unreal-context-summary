@@ -1,5 +1,6 @@
 """Exercise the installed CLI outside the checkout with synthetic Unreal logs."""
 import json
+import os
 from importlib.metadata import version
 from pathlib import Path
 import subprocess
@@ -17,6 +18,9 @@ def check_install():
 
         cli = "unreal-context-summary"
         installed = version(cli)
+        expected = os.environ.get("RELEASE_VERSION")
+        if expected and installed != expected:
+            raise AssertionError(f"Expected {expected}, installed {installed}")
         if run(cli, "--version") != f"{cli} {installed}":
             raise AssertionError("CLI and package versions differ")
         log = Path(folder) / "Example Project.log"
