@@ -10,7 +10,10 @@ import os
 from pathlib import Path
 import re
 
-__version__ = "0.3.0"
+try:
+    from _unreal_context_summary_version import __version__
+except ImportError:
+    __version__ = "unbuilt"
 
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 PREFIX = re.compile(r"^(?:\[(?!Callstack\])[^\]]+\]\s*)+|^(?:UATHelper|RunUAT):\s+(?:(?:Packaging|Cooking|Building|Deploying)(?: \([^)]*\))?:\s+)?", re.I)

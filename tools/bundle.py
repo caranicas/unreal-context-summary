@@ -23,7 +23,11 @@ def build(target):
             "--distpath", package, ROOT / "unreal_context_summary.py"
         ], cwd=work, check=True)
         cli = package / (NAME + (".exe" if os.name == "nt" else ""))
-        subprocess.run([cli, "--version"], check=True, cwd=work)
+        from importlib.metadata import version
+        expected = os.environ.get("RELEASE_VERSION") or version(NAME)
+        actual = subprocess.check_output([cli, "--version"], text=True, cwd=work).strip()
+        if actual != f"{NAME} {expected}":
+            raise RuntimeError(f"Expected {expected}, got {actual}")
         output = subprocess.check_output(
             [cli, ROOT / "examples/cook.log", "--no-stats"], cwd=work, text=True)
         if "ERROR line 3 [cook]" not in output or "(x2)" not in output:

@@ -67,11 +67,11 @@ class EdgeTests(unittest.TestCase):
 
     def test_legacy_ledger_and_blank_lines(self):
         row = {"ts": "2026-01-01T00:00:00", "input_bytes": 10, "output_bytes": 4, "lines_read": 2}
-        self.log.write_text("\n" + json.dumps(row) + "\n" + json.dumps(dict(row, date=False)))
+        self.log.write_text("\n{}\n" + json.dumps(row) + "\n" + json.dumps(dict(row, date=False)))
         stats = ucs.load_stats(self.log)
-        self.assertEqual(stats["skipped_records"], 1)
+        self.assertEqual(stats["skipped_records"], 2)
         self.assertEqual(stats["summary"]["runs"], 1)
-        self.assertIn("Skipped unreadable records: 1", ucs.format_stats(stats))
+        self.assertIn("Skipped unreadable records: 2", ucs.format_stats(stats))
 
     def test_missing_file_at_process_boundary(self):
         script = Path(ucs.__file__).resolve()

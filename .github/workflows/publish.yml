@@ -1,16 +1,79 @@
-name: Publish released distributions to PyPI
+name: Release
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
-        description: Published GitHub release tag
+        description: Retry PyPI and verification for a published GitHub release tag
         required: true
         type: string
 permissions:
   contents: read
+concurrency:
+  group: main-releases
+  queue: max
+
 jobs:
-  publish:
+  plan:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      tag: ${{ steps.select.outputs.tag }}
+      version: ${{ steps.select.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          RETRY: ${{ inputs.tag }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$RETRY" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            echo "tag=$RETRY" >> "$GITHUB_OUTPUT"
+          else
+            python tools/release.py plan
+          fi
+
+  check:
+    needs: plan
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/package.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+
+  github-release:
+    needs: [plan, check]
+    if: needs.plan.outputs.tag != ''
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+          merge-multiple: true
+      - run: python tools/release.py release "$TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+
+  publish:
+    needs: [plan, github-release]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tag != '' &&
+      (github.event_name == 'workflow_dispatch' || needs.github-release.result == 'success')
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -19,7 +82,7 @@ jobs:
     steps:
       - name: Fetch and verify published assets
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.plan.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -32,3 +95,50 @@ jobs:
           mkdir dist
           mv "$base.tar.gz" "$base-py3-none-any.whl" dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          skip-existing: true
+
+  verify:
+    needs: [plan, publish]
+    if: "!cancelled() && needs.publish.result == 'success'"
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_VERSION: ${{ needs.plan.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify PyPI hashes and test a fresh install
+        run: |
+          gh release download "$RELEASE_VERSION" -p SHA256SUMS
+          export RELEASE_VERSION="${RELEASE_VERSION#v}"
+          python tools/verify_pypi.py "$RELEASE_VERSION"
+          python -m venv .venv
+          source .venv/bin/activate
+          python -m pip install --no-cache-dir --index-url https://pypi.org/simple --retries 5 "unreal-context-summary==$RELEASE_VERSION"
+          python tests/check_install.py
+
+  outcome:
+    if: always()
+    needs: [plan, check, github-release, publish, verify]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a complete release or an intentional skip
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python - <<'PY'
+          import json, os
+          jobs = json.loads(os.environ["RESULTS"])
+          required = ["plan"]
+          if os.environ["GITHUB_EVENT_NAME"] == "push":
+              required.append("check")
+              if jobs["plan"]["outputs"].get("tag"):
+                  required.append("github-release")
+          if jobs["plan"]["outputs"].get("tag"):
+              required.extend(["publish", "verify"])
+          for job in required:
+              if jobs[job]["result"] != "success":
+                  raise SystemExit(f"Incomplete release at {job}. See RELEASING.md for recovery.")
+          PY

@@ -1,0 +1,73 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tools import release
+from tools.verify_pypi import verify
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_policy(self):
+        for path in ["README.md", "docs/api.md", "tests/test_release.py",
+                     ".github/dependabot.yml", "tools/benchmark.py"]:
+            self.assertEqual(release.change_level([], [path]), "skip")
+        for path in ["unreal_context_summary.py", "skills/example/SKILL.md", "action.yml", "pyproject.toml"]:
+            self.assertEqual(release.change_level(["documentation"], ["README.md", path]), "patch")
+        for level, expected in [("major", "v1.0.0"), ("minor", "v0.4.0"), ("patch", "v0.3.10")]:
+            choice = release.change_level(["release:" + level], ["README.md"])
+            self.assertEqual(release.bump("v0.3.9", choice), expected)
+        self.assertEqual(release.change_level(["release:skip"], ["code.py"]), "skip")
+        for labels in [["release:typo"], ["release:minor", "release:major"]]:
+            with self.assertRaises(ValueError):
+                release.change_level(labels, [])
+
+    def test_merged_commit_retry_and_out_of_order(self):
+        merged = [{"merged_at": "now", "base": {"ref": "main"}, "labels": [], "merge_commit_sha": "new"}]
+        tags = {"v0.3.9": "old", "v0.3.10": "latest"}
+        def select(pulls, files):
+            return release.select_tag("new", {"latest"}, pulls, tags, files)
+        self.assertEqual(select(merged, ["README.md"]), "")
+        self.assertEqual(select(merged, ["code.py"]), "v0.3.11")
+        with self.assertRaises(ValueError):
+            select([], ["code.py"])
+        tags["v0.4.0"] = "future"
+        with self.assertRaises(ValueError):
+            select(merged, ["code.py"])
+        tags["v0.3.11"] = "new"
+        self.assertEqual(select([], []), "v0.3.11")
+
+    def test_incomplete_or_tampered_pypi_files(self):
+        names = sorted(name for name in release.assets("v1.2.3") if not name.endswith(".zip"))
+        manifest = "".join(f"abc  {name}\n" for name in names)
+        files = [{"filename": name, "digests": {"sha256": "abc"}} for name in names]
+        self.assertTrue(verify("1.2.3", manifest, files))
+        self.assertFalse(verify("1.2.3", manifest, files[:1]))
+        with self.assertRaises(ValueError):
+            verify("1.2.3", "", files)
+        files[0]["digests"]["sha256"] = "bad"
+        with self.assertRaises(ValueError):
+            verify("1.2.3", manifest, files)
+
+    def test_asset_set_and_hashes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with self.assertRaises(ValueError):
+                release.assemble(root, "v1.2.3")
+            for name in release.assets("v1.2.3"):
+                if not name.endswith("skill.zip"):
+                    (root / name).write_bytes(b"fixture")
+            release.assemble(root, "v1.2.3")
+            self.assertEqual(len((root / "SHA256SUMS").read_text().splitlines()), 6)
+
+    @patch.dict("os.environ", {"GITHUB_SHA": "new"})
+    @patch.object(release, "assemble")
+    @patch.object(release, "run")
+    def test_published_release_never_reuploaded(self, run, assemble):
+        previous = json.dumps([[{"tag_name": "v1.2.3", "draft": False}]])
+        run.side_effect = [previous, "new", previous, "other"]
+        release.release("v1.2.3")
+        with self.assertRaises(ValueError):
+            release.release("v1.2.3")
+        self.assertEqual(run.call_count, 4)
