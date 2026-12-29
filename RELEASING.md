@@ -19,6 +19,8 @@ A release includes a wheel, source archive, three executable ZIPs, a skill ZIP a
 
 ## Recover an interrupted release
 
+The public package index can lag behind PyPI's file API. Verification retries a missing exact version up to 11 times at 10-second intervals. A digest mismatch stops verification immediately.
+
 1. Inspect the failed job in [Actions](https://github.com/caranicas/unreal-context-summary/actions/workflows/publish.yml). Check the target commit, release tag and any existing files. Resolve failures before merging another product change.
 2. For a transient build or GitHub failure, rerun the original workflow. The same commit can resume its draft. A matching published tag keeps its existing files. A conflicting draft, tag or digest needs investigation.
 3. If GitHub has published the release, use **Release → Run workflow** on main with its exact tag to retry PyPI and public verification. The publisher skips existing files. Verification fails if their hashes differ. Never replace a published distribution. Ship a higher version for a correction.
