@@ -4,28 +4,38 @@ Find the first errors in an Unreal Engine build, cook, package, or editor log. T
 
 ## Install
 
+### Python 3.10 or later
+
+Install [Unreal Context Summary from PyPI](https://pypi.org/project/unreal-context-summary/) in a virtual environment. The package uses only the Python standard library.
+
+```sh
+python -m pip install unreal-context-summary
+unreal-context-summary --version
+```
+
+To update, run `python -m pip install --upgrade unreal-context-summary`. If the command is outside your PATH, use `python -m unreal_context_summary` with the same interpreter you installed into.
+
 ### Standalone download
 
 Download a ZIP from [GitHub Releases](https://github.com/caranicas/unreal-context-summary/releases/latest). Choose Windows x64, Linux x64 (built on Ubuntu 22.04), or macOS Apple silicon. These builds include Python. They are unsigned and the macOS binary is not notarized. If your device blocks unsigned apps, use the Python package.
 
 Compare the ZIP's SHA-256 digest with the release's `SHA256SUMS` using `Get-FileHash` on Windows or `shasum -a 256` on macOS and Linux. Extract the ZIP. From the extracted directory, run `.\unreal-context-summary.exe --version` in PowerShell or `./unreal-context-summary --version` on Unix. Use `chmod +x unreal-context-summary` if the executable bit was lost. Put the program on your PATH to use the commands below.
 
-### Python package
+### Install from a release file or source
 
-Use Python 3.10 or later in a virtual environment. Download the wheel from the same release and run the following command in the download directory.
+For an offline install, download the wheel from the GitHub release and run this command in the download directory.
 
 ```sh
 python -m pip install unreal_context_summary-0.3.0-py3-none-any.whl
-unreal-context-summary --version
 ```
 
-To install the latest main branch with Git, run the following command. There are no runtime dependencies beyond Python.
+To install the latest main branch with Git, run the following command.
 
 ```sh
 python -m pip install git+https://github.com/caranicas/unreal-context-summary.git
 ```
 
-From a local checkout or unpacked source archive, use `python -m pip install .` or run `python unreal_context_summary.py` directly. If the command is outside your PATH, use `python -m unreal_context_summary` with the same interpreter you installed into.
+From a local checkout or unpacked source archive, use `python -m pip install .` or run `python unreal_context_summary.py` directly.
 
 ## Try a failed cook
 
