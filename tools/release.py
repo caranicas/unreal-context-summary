@@ -125,8 +125,9 @@ def release(tag, folder=Path("artifacts")):
         print(f"Reusing published assets for {tag}")
         return
     # A failed-job retry can reuse a plan made before another release shipped.
-    current = run("git", "tag", "--list", "v*").splitlines()
-    if any(TAG.fullmatch(other) and version_key(other) >= version_key(tag) for other in current):
+    current = set(filter(TAG.fullmatch, run("git", "tag", "--list", "v*").splitlines()))
+    ancestors = set(run("git", "tag", "--merged", sha, "--list", "v*").splitlines())
+    if current - ancestors or any(version_key(other) >= version_key(tag) for other in current):
         raise ValueError("Stale plan or conflicting tag. Refusing to change the latest release.")
     if found and found["target_commitish"] != sha:
         raise ValueError("A different commit owns this draft")

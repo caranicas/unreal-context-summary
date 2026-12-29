@@ -120,19 +120,19 @@ class ReleaseTests(unittest.TestCase):
             root = Path(folder)
             for name in release.assets(tag):
                 (root / name).write_bytes(b"fixture")
-            run.side_effect = ["[]", "v1.2.2", "", "", '{"assets": []}']
+            run.side_effect = ["[]", "v1.2.2", "v1.2.2", "", "", '{"assets": []}']
             with self.assertRaisesRegex(ValueError, "checksums"):
                 release.release(tag, root)
             self.assertFalse(any("edit" in item.args for item in run.call_args_list))
             remote = [{"name": name, "digest": "sha256:" + digest}
                       for name, digest in release.hashes(root).items()]
             (root / "SHA256SUMS").unlink()
-            run.side_effect = [json.dumps([[draft]]), "v1.2.2", "", json.dumps({"assets": remote}), ""]
+            run.side_effect = [json.dumps([[draft]]), "v1.2.2", "v1.2.2", "", json.dumps({"assets": remote}), ""]
             release.release(tag, root)
             self.assertIn("--draft=false", run.call_args.args)
             (root / "SHA256SUMS").unlink()
             draft["target_commitish"] = "other"
-            run.side_effect = [json.dumps([[draft]]), ""]
+            run.side_effect = [json.dumps([[draft]]), "", ""]
             with self.assertRaisesRegex(ValueError, "different commit"):
                 release.release(tag, root)
 
@@ -142,9 +142,12 @@ class ReleaseTests(unittest.TestCase):
     def test_failed_job_retry_cannot_roll_back_latest(self, run, assemble):
         draft = {"draft": True, "tag_name": "v0.3.1", "target_commitish": "old"}
         for releases in ([], [draft]):
-            run.side_effect = [json.dumps([releases]), "v0.3.0\nv0.4.0"]
+            run.side_effect = [json.dumps([releases]), "v0.3.0\nv0.4.0", "v0.3.0\nv0.4.0"]
             with self.assertRaisesRegex(ValueError, "Stale plan"):
                 release.release("v0.3.1")
+        run.side_effect = ["[]", "v0.3.0\nv0.3.1", "v0.3.0"]
+        with self.assertRaisesRegex(ValueError, "Stale plan"):
+            release.release("v0.4.0")
         self.assertFalse(any("release" in item.args for item in run.call_args_list))
 
     @patch.dict("os.environ", {"GITHUB_SHA": "new"})
