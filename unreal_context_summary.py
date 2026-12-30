@@ -27,6 +27,44 @@ STACK = re.compile(r"\[Callstack\]|\bUnknownFunction\b", re.I)
 WRAPPER = re.compile(r"^(?:BUILD FAILED|AutomationTool was unable to run successfully)\b", re.I)
 STATS_PATH_ENV = "UNREAL_CONTEXT_SUMMARY_STATS_FILE"
 NO_STATS_ENV = "UNREAL_CONTEXT_SUMMARY_NO_STATS"
+TEST_RESULT = re.compile(r"^LogAutomationController:\s*(?:\w+:\s*)?Test Completed\.\s+Result=\{(\w+)\}", re.I)
+QUEUE = re.compile(r"^LogAutomationCommandLine:.*?Automation Test Queue Empty\s+([0-9]{1,9}) tests? performed", re.I)
+TEST_EXIT = re.compile(r"^LogAutomationCommandLine:.*?TEST COMPLETE\.\s*EXIT CODE:\s*(-?[0-9]{1,9})\b", re.I)
+ENGINE_EXIT = re.compile(r"^LogWindows:\s*FPlatformMisc::RequestExitWithStatus\(\d+,\s*(-?[0-9]{1,9}),.*GScopedTestExit", re.I)
+EXPECTED = re.compile(r"^LogAutomationController:\s*Error:\s*Expected\b", re.I)
+
+
+@dataclass
+class Automation:
+    passed: int = 0
+    failed: int = 0
+    other: int = 0
+    performed: int | None = None
+    queue_line: int | None = None
+    exit_code: int | None = None
+    exit_line: int | None = None
+
+    def observe(self, line, number):
+        if result := TEST_RESULT.match(line):
+            outcome = result[1].lower()
+            if outcome == "success":
+                self.passed += 1
+            elif outcome in ("fail", "failed"):
+                self.failed += 1
+            else:
+                self.other += 1
+            self.performed = self.queue_line = None
+        elif queue := QUEUE.match(line):
+            self.performed = int(queue[1])
+            self.queue_line = number
+        elif exit_match := TEST_EXIT.match(line) or ENGINE_EXIT.match(line):
+            if not self.exit_code:
+                self.exit_code = int(exit_match[1])
+                self.exit_line = number
+
+    def complete(self):
+        return (self.passed > 0 and not self.other and not self.failed and self.passed == self.performed
+                and self.exit_code == 0 and self.exit_line > self.queue_line)
 
 
 @dataclass
@@ -36,6 +74,17 @@ class Diagnostic:
     line: int
     stage: str | None
     occurrences: int = 1
+    detail: dict | None = None
+
+    def priority(self):
+        if self.severity == "fatal":
+            return 0
+        if self.severity == "warning":
+            return 3
+        return 1 if EXPECTED.match(self.message) else 2
+
+    def export(self):
+        return {k: v for k, v in asdict(self).items() if k != "detail" or v is not None}
 
 
 def estimate_tokens(byte_count):
@@ -75,6 +124,8 @@ def read_log(path):
 
 def summarize(path, limit):
     diagnostics = {}
+    automation = Automation()
+    pending = None
     counts = Counter()
     stage = None
     exit_code = None
@@ -86,6 +137,8 @@ def summarize(path, limit):
         input_bytes += len(raw.encode("utf-8"))
         line = ANSI.sub("", raw).strip()
         line = PREFIX.sub("", line).strip()
+        previous, pending = pending, None
+        automation.observe(line, lines_read)
         if match := STAGE.search(line):
             stage = match[1].lower()
         if match := EXIT.search(line):
@@ -104,6 +157,9 @@ def summarize(path, limit):
         elif WRAPPER.match(line):
             severity = "error"
         else:
+            if (previous and line and not re.match(r"(?:Log\w+:|\[)", raw.lstrip())
+                    and not (STAGE.search(line) or EXIT.search(line) or BUILD_RESULT.match(line))):
+                previous.detail = {"line": lines_read, "message": line[:500]}
             continue
         counts[severity] += 1
         key = (severity, line, stage)
@@ -111,11 +167,14 @@ def summarize(path, limit):
             diagnostics[key].occurrences += 1
         else:
             diagnostics[key] = Diagnostic(severity, line[:500], lines_read, stage)
+            if severity == "fatal":
+                pending = diagnostics[key]
 
-    ordered = sorted(diagnostics.values(), key=lambda item: ("fatal", "error", "warning").index(item.severity))
-    if exit_code not in (None, 0) or counts["error"] or counts["fatal"] or (build_result or "").startswith("failed"):
+    ordered = sorted(diagnostics.values(), key=Diagnostic.priority)
+    if (exit_code not in (None, 0) or counts["error"] or counts["fatal"] or (build_result or "").startswith("failed")
+            or automation.failed or automation.exit_code):
         status = "failed"
-    elif exit_code == 0 or build_result == "succeeded":
+    elif exit_code == 0 or build_result == "succeeded" or automation.complete():
         status = "succeeded"
     else:
         status = "unknown"
@@ -127,7 +186,8 @@ def summarize(path, limit):
         "last_stage": stage,
         "automation_tool_exit_code": exit_code,
         "counts": {severity: counts[severity] for severity in ("fatal", "error", "warning")},
-        "diagnostics": [asdict(item) for item in ordered[:limit]],
+        "diagnostics": [item.export() for item in ordered[:limit]],
+        "automation": asdict(automation) if automation != Automation() else None,
         "omitted_diagnostics": max(0, len(ordered) - limit),
         "callstack_excerpt": stack,
     }
@@ -142,10 +202,19 @@ def format_summary(result):
     if result["automation_tool_exit_code"] is not None:
         status += f" | AutomationTool exit: {result['automation_tool_exit_code']}"
     lines.append(f"{status} | {counts['fatal']} fatal, {counts['error']} errors, {counts['warning']} warnings")
+    if tests := result.get("automation"):
+        evidence = f"Automation | {tests['passed']} passed, {tests['failed']} failed, {tests['other']} other"
+        if tests["queue_line"]:
+            evidence += f" | {tests['performed']} performed at line {tests['queue_line']}"
+        if tests["exit_line"]:
+            evidence += f" | exit {tests['exit_code']} at line {tests['exit_line']}"
+        lines.append(evidence)
     for item in result["diagnostics"]:
         repeated = f" (x{item['occurrences']})" if item["occurrences"] > 1 else ""
         stage = f" [{item['stage']}]" if item["stage"] else ""
         lines.append(f"{item['severity'].upper()} line {item['line']}{stage} | {item['message']}{repeated}")
+        if detail := item.get("detail"):
+            lines.append(f"  Detail line {detail['line']} | {detail['message']}")
     if result["omitted_diagnostics"]:
         lines.append(f"{result['omitted_diagnostics']} additional distinct diagnostics in the full log")
     if result["callstack_excerpt"]:

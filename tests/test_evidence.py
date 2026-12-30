@@ -1,0 +1,58 @@
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import unreal_context_summary as cli
+
+
+PASS = "LogAutomationController: Display: Test Completed. Result={Success} Name={Sample}"
+QUEUE = "LogAutomationCommandLine: Display: ...Automation Test Queue Empty 1 test performed."
+EXIT = "LogWindows: FPlatformMisc::RequestExitWithStatus(1, 0, FEngineLoop::Tick.GScopedTestExit)"
+
+
+def parse(*lines, limit=8):
+    with patch.object(cli, "read_log", return_value=[line + "\n" for line in lines]):
+        return cli.summarize(Path("Example.log"), limit)
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_crash_reason_retains_own_line_and_bound(self):
+        for header in ("Fatal error: [File:Store.cpp]", "Assertion failed: Offset < Size"):
+            r = parse(header, "Invalid offset " + "x" * 600, "Next message", limit=1)
+            detail = r["diagnostics"][0]["detail"]
+            self.assertEqual(detail["line"], 2)
+            self.assertEqual(len(detail["message"]), 500)
+            self.assertIn("line 2 | Invalid offset", cli.format_summary(r))
+            self.assertEqual(r["counts"]["fatal"], 1)
+
+    def test_no_spurious_detail_or_suppressed_diagnostic(self):
+        for line in ("", "LogInit: Starting", "[Callstack] Frame", "LogCook: Error: Missing",
+                     "Result: Failed", "AutomationTool exiting with ExitCode=25", "*** COOK COMMAND STARTED ***"):
+            r = parse("Fatal error: crash", line, "Later")
+            self.assertNotIn("detail", r["diagnostics"][0])
+        self.assertEqual(parse("Fatal error: crash", "Error: Second")["counts"]["error"], 1)
+        self.assertNotIn("reason", cli.format_summary(parse("Fatal error: crash", "reason", limit=0)))
+
+    def test_first_assertion_precedes_failure_wrapper(self):
+        r = parse("LogAutomationController: Error: Test Completed. Result={Fail} Name={Sample}",
+                  "LogAutomationController: Error: Expected a value", QUEUE, EXIT, limit=1)
+        self.assertEqual(r["diagnostics"][0]["line"], 2)
+        self.assertEqual(r["status"], "failed")
+        self.assertEqual(r["automation"]["failed"], 1)
+        self.assertEqual(r["omitted_diagnostics"], 1)
+
+    def test_success_needs_complete_evidence(self):
+        for lines in [(QUEUE, EXIT), (PASS, QUEUE), (PASS, EXIT), (EXIT,), (EXIT, PASS, QUEUE),
+                      (PASS, PASS, QUEUE, EXIT), (QUEUE.replace("1 test", "0 tests"), EXIT)]:
+            self.assertEqual(parse(*lines)["status"], "unknown")
+        r = parse("LogInit: Warning: Optional", PASS, QUEUE, EXIT)
+        self.assertEqual(r["status"], "succeeded")
+        self.assertEqual(r["automation"]["passed"], 1)
+        self.assertIn("line 3", cli.format_summary(r))
+        self.assertIn("exit 0 at line 4", cli.format_summary(r))
+
+    def test_failures_override_clean_exit(self):
+        for failure in ("LogInit: Error: Missing", PASS.replace("Success", "Fail"),
+                        "LogAutomationCommandLine: Display: **** TEST COMPLETE. EXIT CODE: -1 ****"):
+            self.assertEqual(parse(failure, PASS, QUEUE, EXIT)["status"], "failed")
+        self.assertEqual(parse(PASS, QUEUE, EXIT.replace("1, 0", "1, 1"))["status"], "failed")
