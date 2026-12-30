@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="850" viewBox="0 0 1440 850" role="img" aria-labelledby="title desc">
+<title id="title">Codex input tokens across five Unreal Engine logs</title>
+<desc id="desc">Targeted search used 213,161 tokens, version 0.3.1 used 205,124 and the 0.4.0 candidate used 147,923. All 15 sessions matched the expected status and line.</desc>
+<rect width="1440" height="850" fill="#101c30"/>
+<g font-family="Arial, sans-serif" fill="#f5f8ff">
+<text x="70" y="77" font-size="30" font-weight="bold" fill="#63e6c3" letter-spacing="3">UNREAL CONTEXT SUMMARY</text>
+<text x="70" y="165" font-size="64" font-weight="bold">30.6% fewer input tokens than search</text>
+<text x="70" y="229" font-size="35" fill="#c1d1e7">5 sanitized Unreal logs  /  3 methods  /  15 separate Codex sessions</text>
+<path d="M70 273H1370 M70 669H1370" stroke="#435570" stroke-width="2"/>
+<text x="1370" y="324" font-size="28" text-anchor="end" fill="#c1d1e7">Total input tokens</text>
+<text x="70" y="396" font-size="36">Targeted search</text>
+<rect x="432" y="355" width="740.00" height="54" rx="6" fill="#acbfd9"/>
+<text x="1370" y="396" font-size="40" font-weight="bold" text-anchor="end">213,161</text>
+<text x="70" y="500" font-size="36">CLI 0.3.1</text>
+<rect x="432" y="459" width="712.10" height="54" rx="6" fill="#83aafa"/>
+<text x="1370" y="500" font-size="40" font-weight="bold" text-anchor="end">205,124</text>
+<text x="70" y="604" font-size="36">CLI 0.4.0 candidate</text>
+<rect x="432" y="563" width="513.52" height="54" rx="6" fill="#63e6c3"/>
+<text x="1370" y="604" font-size="40" font-weight="bold" text-anchor="end">147,923</text>
+<text x="70" y="742" font-size="37" font-weight="bold">All 15 runs matched the expected status and diagnostic line.</text>
+<text x="70" y="803" font-size="30" fill="#c1d1e7">Includes cached input and follow-up reads. One run per method per log.</text>
+</g>
+</svg>
