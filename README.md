@@ -115,13 +115,13 @@ This tool recognizes common Unreal log categories, AutomationTool stage markers,
 
 ## How much context did Codex use?
 
-In a small pilot, starting with the 0.4.0 candidate saved **65,238 input tokens (30.6%)** across five sanitized Unreal logs compared with starting with targeted shell searches or file reads. The search sessions used 213,161 input tokens in total, 0.3.1 used 205,124 and the candidate used 147,923.
+Across five sanitized Unreal logs, Codex used **30.6% fewer input tokens** with Unreal Context Summary 0.4.0. Starting with targeted shell searches or file reads took 213,161 input tokens. Starting with the summary took 147,923, saving 65,238 tokens.
 
-![Total Codex input tokens across five logs for each method](https://raw.githubusercontent.com/caranicas/unreal-context-summary/9971922cd284e4dadf039f049841d2038b2b6d99/docs/codex-pilot.svg)
+![Total Codex input tokens for targeted search and Unreal Context Summary 0.4.0](https://raw.githubusercontent.com/caranicas/unreal-context-summary/897214427e942562fa2685ad7a5288120f7ca50b/docs/codex-pilot.svg)
 
-Each method ran once per log in a fresh Codex session with the same model and reasoning effort. We varied method order and allowed targeted follow-up reads. All 15 sessions reported the expected outcome and an accepted diagnostic line (or no error on success). The candidate needed one command on four of five logs, up from one of five with 0.3.1.
+We ran each method once per log in a fresh Codex session with the same model and reasoning effort. We varied the order and allowed follow-up reads. All 10 sessions reported the expected outcome and an accepted diagnostic line (or no error on success). We measured token usage before release and verified that the published 0.4.0 produced identical CLI output on all five logs.
 
-| Log | Search input tokens | 0.4.0 candidate input tokens | Reduction |
+| Log | Search input tokens | 0.4.0 input tokens | Reduction |
 | --- | ---: | ---: | ---: |
 | Passing test suite | 47,108 | 26,728 | 43.3% |
 | Array bounds failure | 40,739 | 26,773 | 34.3% |
