@@ -150,14 +150,16 @@ def summarize(path, limit):
                 stack.append(line[:300])
             continue
         match = COMPILER.search(line) or DIAGNOSTIC.search(line)
-        if ASSERTION.search(line):
+        crash = ASSERTION.search(line)
+        if crash:
             severity = "fatal"
         elif match:
             severity = "fatal" if match[1].lower() == "fatal error" else match[1].lower()
         elif WRAPPER.match(line):
             severity = "error"
         else:
-            if (previous and line and not plain.startswith("[") and not re.match(r"(?:Log\w+:|\[)", line, re.I)
+            if (previous and line and not plain.startswith("[") and not PREFIX.match(line)
+                    and not re.match(r"(?:Log\w+:|\[)", line, re.I)
                     and not (STAGE.search(line) or EXIT.search(line) or BUILD_RESULT.match(line))):
                 previous.detail = {"line": lines_read, "message": line[:500]}
             continue
@@ -167,7 +169,7 @@ def summarize(path, limit):
             diagnostics[key].occurrences += 1
         else:
             diagnostics[key] = Diagnostic(severity, line[:500], lines_read, stage)
-            if severity == "fatal":
+            if crash:
                 pending = diagnostics[key]
 
     ordered = sorted(diagnostics.values(), key=Diagnostic.priority)

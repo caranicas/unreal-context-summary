@@ -17,6 +17,11 @@ def parse(*lines, limit=8):
 
 class EvidenceTests(unittest.TestCase):
     def test_wrapped_crash_does_not_capture_unrelated_entries(self):
+        for header, following in [
+            ("a.cpp: fatal error C1083: missing", "Building Sample.cpp"),
+            ("Fatal error: crash", "UATHelper: Packaging (Windows): RunUAT: LogInit: Starting"),
+        ]:
+            self.assertNotIn("detail", parse(header, following)["diagnostics"][0])
         for wrapper in ("RunUAT: ", "UATHelper: Packaging (Windows): ", "\x1b[31m"):
             with self.subTest(wrapper=wrapper):
                 header = wrapper + "Fatal error: crash"
