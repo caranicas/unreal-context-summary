@@ -23,6 +23,7 @@ STAGE = re.compile(r"\*{3,}\s*(BUILD|COOK|STAGE|PACKAGE|DEPLOY|ARCHIVE) COMMAND 
 DIAGNOSTIC = re.compile(r"\b(fatal error|error|warning):\s*(.+)$", re.I)
 COMPILER = re.compile(r"\b(fatal error|error|warning)\s+([A-Z]+\d+):\s*(.+)$", re.I)
 ASSERTION = re.compile(r"(?:Assertion failed:|Fatal error:|Unhandled Exception:|LowLevelFatalError)", re.I)
+CRASH_PREFIX = re.compile(r"(?:Log\w+:\s*)?(?:Error:\s*)?(?:appError called:\s*)?", re.I)
 STACK = re.compile(r"\[Callstack\]|\bUnknownFunction\b", re.I)
 WRAPPER = re.compile(r"^(?:BUILD FAILED|AutomationTool was unable to run successfully)\b", re.I)
 STATS_PATH_ENV = "UNREAL_CONTEXT_SUMMARY_STATS_FILE"
@@ -169,7 +170,7 @@ def summarize(path, limit):
             diagnostics[key].occurrences += 1
         else:
             diagnostics[key] = Diagnostic(severity, line[:500], lines_read, stage)
-            if crash:
+            if crash and CRASH_PREFIX.fullmatch(line[:crash.start()]):
                 pending = diagnostics[key]
 
     ordered = sorted(diagnostics.values(), key=Diagnostic.priority)
