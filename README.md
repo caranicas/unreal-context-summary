@@ -65,7 +65,11 @@ The summary gives you the run status, the last recognized AutomationTool stage, 
 
 For an agent, start with the summary and read the lines around a reported diagnostic when you need context. Check `omitted_diagnostics` in JSON to see how many distinct messages were left out. The default limit is eight. Review paths and log excerpts for sensitive information before sharing the output.
 
-`UNKNOWN` means the log has neither a recognized failure nor a UBT or AutomationTool success marker. Editor logs often look like this. The CLI exits with `0` when it can summarize the log, even if the Unreal run failed. In CI, keep the original build process exit code and use the summary for diagnostics.
+For a crash, look for a **Detail** line below the fatal message. The first occurrence can include one adjacent continuation line with its own line number and up to 500 characters. In JSON, look for `detail.line` and `detail.message` on the diagnostic. Check the original log if the explanation spans more lines.
+
+For automation runs, the CLI puts failed expectations ahead of ordinary errors. The JSON `automation` field contains observed pass, failure and other result counts, the reported queue total and exit evidence. It is null when the CLI recognizes no automation evidence. An automation suite can establish success when at least one test passed, the pass count matches the completed queue total, and a clean test exit follows. A failed test or recognized error overrides a clean exit.
+
+`UNKNOWN` means the log lacks conclusive evidence. Editor logs often look like this. The CLI exits with `0` when it can summarize the log, even if the Unreal run failed. In CI, keep the original build process exit code and check the test report against the tests you expected to run.
 
 ## Use with a coding agent
 

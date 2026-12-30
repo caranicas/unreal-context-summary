@@ -56,3 +56,19 @@ class EvidenceTests(unittest.TestCase):
                         "LogAutomationCommandLine: Display: **** TEST COMPLETE. EXIT CODE: -1 ****"):
             self.assertEqual(parse(failure, PASS, QUEUE, EXIT)["status"], "failed")
         self.assertEqual(parse(PASS, QUEUE, EXIT.replace("1, 0", "1, 1"))["status"], "failed")
+
+    def test_uncertain_and_incomplete_results(self):
+        skipped = PASS.replace("Success", "Skipped")
+        r = parse(skipped, PASS, QUEUE, EXIT)
+        self.assertEqual(r["status"], "unknown")
+        self.assertIn("1 other", cli.format_summary(r))
+        self.assertNotIn("performed", cli.format_summary(parse(PASS)))
+        self.assertNotIn("exit 0", cli.format_summary(parse(PASS, QUEUE)))
+        self.assertEqual(parse(PASS, QUEUE, PASS, EXIT)["status"], "unknown")
+        self.assertIsNone(parse("LogInit: Started")["automation"])
+
+    def test_explicit_nonzero_test_exit_survives_engine_shutdown(self):
+        r = parse(PASS, QUEUE, "LogAutomationCommandLine: Display: TEST COMPLETE. EXIT CODE: 3", EXIT)
+        self.assertEqual(r["status"], "failed")
+        self.assertEqual(r["automation"]["exit_code"], 3)
+        self.assertEqual(r["automation"]["exit_line"], 3)
