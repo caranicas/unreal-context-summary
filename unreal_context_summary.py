@@ -135,8 +135,8 @@ def summarize(path, limit):
     input_bytes = 0
     for lines_read, raw in enumerate(read_log(path), 1):
         input_bytes += len(raw.encode("utf-8"))
-        line = ANSI.sub("", raw).strip()
-        line = PREFIX.sub("", line).strip()
+        plain = ANSI.sub("", raw).strip()
+        line = PREFIX.sub("", plain).strip()
         previous, pending = pending, None
         automation.observe(line, lines_read)
         if match := STAGE.search(line):
@@ -157,7 +157,7 @@ def summarize(path, limit):
         elif WRAPPER.match(line):
             severity = "error"
         else:
-            if (previous and line and not re.match(r"(?:Log\w+:|\[)", raw.lstrip())
+            if (previous and line and not plain.startswith("[") and not re.match(r"(?:Log\w+:|\[)", line, re.I)
                     and not (STAGE.search(line) or EXIT.search(line) or BUILD_RESULT.match(line))):
                 previous.detail = {"line": lines_read, "message": line[:500]}
             continue

@@ -16,6 +16,16 @@ def parse(*lines, limit=8):
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_wrapped_crash_does_not_capture_unrelated_entries(self):
+        for wrapper in ("RunUAT: ", "UATHelper: Packaging (Windows): ", "\x1b[31m"):
+            with self.subTest(wrapper=wrapper):
+                header = wrapper + "Fatal error: crash"
+                for line in ("LogInit: Starting", "[123] Next entry"):
+                    r = parse(header, wrapper + line)
+                    self.assertNotIn("detail", r["diagnostics"][0])
+                r = parse(header, wrapper + "Invalid package name")
+                self.assertEqual(r["diagnostics"][0]["detail"]["message"], "Invalid package name")
+
     def test_crash_reason_retains_own_line_and_bound(self):
         for header in ("Fatal error: [File:Store.cpp]", "Assertion failed: Offset < Size"):
             r = parse(header, "Invalid offset " + "x" * 600, "Next message", limit=1)
