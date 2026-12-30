@@ -113,6 +113,24 @@ unreal-context-summary --stats --daily --days 7 --format json
 
 This tool recognizes common Unreal log categories, AutomationTool stage markers, and MSVC and Clang-style diagnostics. It processes one local text file at a time. A clean summary cannot certify that a build, test suite, or validation run completed beyond the evidence in that file.
 
+## How much context did Codex use?
+
+In a small pilot, starting with the 0.4.0 candidate saved **65,238 input tokens (30.6%)** across five sanitized Unreal logs compared with starting with targeted shell searches or file reads. The search sessions used 213,161 input tokens in total, 0.3.1 used 205,124 and the candidate used 147,923.
+
+![Total Codex input tokens across five logs for each method](https://raw.githubusercontent.com/caranicas/unreal-context-summary/9971922cd284e4dadf039f049841d2038b2b6d99/docs/codex-pilot.svg)
+
+Each method ran once per log in a fresh Codex session with the same model and reasoning effort. We varied method order and allowed targeted follow-up reads. All 15 sessions reported the expected outcome and an accepted diagnostic line (or no error on success). The candidate needed one command on four of five logs, up from one of five with 0.3.1.
+
+| Log | Search input tokens | 0.4.0 candidate input tokens | Reduction |
+| --- | ---: | ---: | ---: |
+| Passing test suite | 47,108 | 26,728 | 43.3% |
+| Array bounds failure | 40,739 | 26,773 | 34.3% |
+| Asset rename failure | 42,380 | 26,830 | 36.7% |
+| Invalid package name | 40,877 | 26,738 | 34.6% |
+| Failing test suite | 42,057 | 40,854 | 2.9% |
+
+Codex reported these totals for the entire task, including cached input. Command output fell from 74,197 to 3,659 bytes (95.1%), but prompts and other session context still used tokens. The five cases give a sense of the variation. Cache reuse and the number of follow-up reads can change the results, so the percentages do not predict your bill.
+
 ## Reproduce the benchmark
 
 Run `python tools/benchmark.py` from the repository root. The [benchmark](https://github.com/caranicas/unreal-context-summary/blob/main/tools/benchmark.py) generates three synthetic logs with 1,000 routine lines each. It checks the outcome, first diagnostic, line number and repeat count. It measures UTF-8 bytes with LF line endings and a fixed filename.
